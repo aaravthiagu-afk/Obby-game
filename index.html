@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Neon Jumper: 10-Level Boss Edition</title>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      background-color: #0f0f1a;
+      color: white;
+      font-family: sans-serif;
+      flex-direction: column;
+    }
+    canvas {
+      border: 3px solid #e94560;
+      background-color: #16213e;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // Game states: "intro", "playing", "win"
+    let gameState = "intro";
+    let currentLevel = 0;
+    let loopCount = 1;
+    let winTimer = 0;
+
+    // Physics
+    const gravity = 0.58;
+    const friction = 0.82;
+    const keys = {};
+
+    // Web Audio API Synthesizer (No external audio files needed)
+    let audioCtx = null;
+    let bgmInterval = null;
+    let isMuted = false;
+
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function playTone(freq, type, duration, vol, slideTo) {
+      if (isMuted || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      if (slideTo) {
+        osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + duration);
+      }
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const sfx = {
+      jump: function() { playTone(260, "square", 0.16, 0.08, 560); },
+      die: function() { playTone(220, "sawtooth", 0.35, 0.12, 55); },
+      levelUp: function() {
+        playTone(440, "triangle", 0.12, 0.1);
+        setTimeout(function() { playTone(554, "triangle", 0.12, 0.1); }, 90);
+        setTimeout(function() { playTone(659, "triangle", 0.2, 0.1); }, 180);
+      },
+      bossHit: function() { playTone(150, "square", 0.2, 0.15, 70); },
+      win: function() {
+        const notes =;
+        notes.forEach(function(n, idx) {
+          setTimeout(function() { playTone(n, "triangle", 0.28, 0.12); }, idx * 140);
+        });
+      }
+    };
+
+    function startBGM() {
+      if (bgmInterval) return;
+      const bassline = [110, 110, 130.8, 146.8, 110, 110, 164.8, 146.8];
+      let step = 0;
+      bgmInterval = setInterval(function() {
+        if (gameState === "playing" && !isMuted && audioCtx) {
+          const note = currentLevel === 9 ? bassline[step % bassline.length] * 1.25 : bassline[step % bassline.length];
+          playTone(note, "triangle", 0.18, 0.035);
+          step++;
+        }
+      }, 240);
+    }
+
+    // Player object (includes double-jump so all 10 levels are fair & responsive)
+    const player = {
+      x: 50,
+      y: 300,
+      width: 24,
+      height: 24,
+      speed: 5,
+      velX: 0,
+      velY: 0,
+      jumping: false,
+      grounded: false,
+      jumpCount: 0
+    };
+
+    // Wind particle visual array
+    const windParticles = [];
+    for (let i = 0; i < 45; i++) {
+      windParticles.push({
+        x: Math.random() * 800,
+        y: Math.random() * 400,
+        len: 12 + Math.random() * 18,
+        speed: 2 + Math.random() * 3
+      });
+    }
+
+    // 10 Levels (1 = Easy -> 9 = Hard -> 10 = Boss Battle)
+    const levels = [
+      // LEVEL 1: Easy Warmup
+      {
+        name: "Level 1: First Steps",
+        wind: 0,
+        start: { x: 40, y: 330 },
+        goal: { x: 730, y: 120, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 370, width: 800, height: 30 },
+          { x: 170, y: 305, width: 140, height: 15 },
+          { x: 370, y: 240, width: 140, height: 15 },
+          { x: 570, y: 170, width: 200, height: 15 }
+        ],
+        movingPlatforms: [],
+        spikes: [],
+        enemies: []
+      },
+
+      // LEVEL 2: Spikes Introduced
+      {
+        name: "Level 2: Sharp Floors",
+        wind: 0,
+        start: { x: 40, y: 330 },
+        goal: { x: 735, y: 210, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 370, width: 800, height: 30 },
+          { x: 190, y: 305, width: 130, height: 15 },
+          { x: 400, y: 265, width: 130, height: 15 },
+          { x: 620, y: 250, width: 160, height: 15 }
+        ],
+        movingPlatforms: [],
+        spikes: [
+          { x: 220, y: 355, width: 70, height: 15 },
+          { x: 440, y: 355, width: 90, height: 15 }
+        ],
+        enemies: []
+      },
+
+      // LEVEL 3: Moving Bridges
+      {
+        name: "Level 3: Floating Bridges",
+        wind: 0,
+        start: { x: 30, y: 320 },
+        goal: { x: 735, y: 100, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 360, width: 150, height: 40 },
+          { x: 380, y: 270, width: 150, height: 15 },
+          { x: 690, y: 140, width: 90, height: 15 }
+        ],
+        movingPlatforms: [
+          { x: 180, y: 315, width: 95, height: 15, minX: 165, maxX: 285, speed: 2, dir: 1 },
+          { x: 550, y: 200, width: 95, height: 15, minX: 540, maxX: 640, speed: 2.3, dir: -1 }
+        ],
+        spikes: [],
+        enemies: []
+      },
+
+      // LEVEL 4: First Guards
+      {
+        name: "Level 4: Patrol Duty",
+        wind: 0,
+        start: { x: 30, y: 320 },
+        goal: { x: 735, y: 110, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 360, width: 140, height: 40 },
+          { x: 210, y: 300, width: 190, height: 15 },
+          { x: 460, y: 230, width: 190, height: 15 },
+          { x: 690, y: 150, width: 90, height: 15 }
+        ],
+        movingPlatforms: [],
+        spikes: [
+          { x: 295, y: 285, width: 20, height: 15 }
+        ],
+        enemies: [
+          { x: 220, y: 278, width: 22, height: 22, minX: 215, maxX: 280, speed: 1.8, dir: 1 },
+          { x: 480, y: 208, width: 22, height: 22, minX: 465, maxX: 625, speed: 2.2, dir: -1 }
+        ]
+      },
+
+      // LEVEL 5: Gentle Breeze (Wind Left)
+      {
+        name: "Level 5: Headwind Canyon",
+        wind: -0.22,
+        start: { x: 35, y: 320 },
+        goal: { x: 735, y: 120, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 360, width: 160, height: 40 },
+          { x: 230, y: 310, width: 150, height: 15 },
+          { x: 450, y: 245, width: 150, height: 15 },
+          { x: 670, y: 160, width: 110, height: 15 }
+        ],
+        movingPlatforms: [],
+        spikes: [
+          { x: 295, y: 295, width: 25, height: 15 },
+          { x: 515, y: 230, width: 25, height: 15 }
+        ],
+        enemies: []
+      },
+
+      // LEVEL 6: Tailwind Rush (Wind Right + Moving Platforms)
+      {
+        name: "Level 6: Tailwind Leap",
+        wind: 0.25,
+        start: { x: 30, y: 320 },
+        goal: { x: 735, y: 95, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 360, width: 130, height: 40 },
+          { x: 340, y: 280, width: 140, height: 15 },
+          { x: 680, y: 135, width: 100, height: 15 }
+        ],
+        movingPlatforms: [
+          { x: 160, y: 320, width: 85, height: 15, minX: 150, maxX: 260, speed: 2.5, dir: 1 },
+          { x: 510, y: 205, width: 85, height: 15, minX: 500, maxX: 615, speed: 2.8, dir: -1 }
+        ],
+        spikes: [
+          { x: 445, y: 265, width: 30, height: 15 }
+        ],
+        enemies: [
+          { x: 350, y: 258, width: 22, height: 22, minX: 345, maxX: 425, speed: 2, dir: 1 }
+        ]
+      },
+
+      // LEVEL 7: Twin Towers
+      {
+        name: "Level 7: Spike Towers",
+        wind: 0,
+        start: { x: 25, y: 320 },
+        goal: { x: 740, y: 75, width: 28, height: 28 },
+        platforms: [
+          { x: 0, y: 360, width: 110, height: 40 },
+          { x: 270, y: 310, width: 150, height: 15 },
+          { x: 270, y: 180, width: 150, height: 15 },
+          { x: 690, y: 115, width: 90, height: 15 }
+        ],
+        movingPlatforms: [
+          { x: 130, y: 335, width: 75, height: 15, minX: 120, maxX: 215, speed: 2.8, dir: 1 },
+          { x: 460, y: 245, width: 75, height: 15, minX: 450, maxX: 565, speed: 3, dir: -1 },
+          { x: 470, y: 140, width: 75, height: 15, minX: 450, maxX: 600, speed: 3.2, dir: 1 }
+        ],
+        spikes: [
+          { x: 335, y: 295, width: 25, height: 15 },
+          { x: 280, y: 165, width: 25, height: 15 }
+        ],
+        enemies: [
+          { x: 280, y: 288, width: 22, height: 22, minX: 275, maxX: 395, speed: 2.5, dir: 1 },
+          { x: 330, y: 158, width: 22, height: 22, minX: 315, maxX: 395, speed: 2.8, dir: -1 }
+        ]
+      },
+
+      // LEVEL 8: Gale Force Gauntlet
+      {
+        name: "Level 8: Gale Force",
+        wind: -0.32,
+        start: { x: 25, y: 320 },
+        goal: { x: 745, y: 80, width: 26, height: 26 },
+        platforms: [
+          { x: 0, y: 360, width: 100, height: 40 },
+          { x: 260, y: 315, width: 140, height: 15 },
+          { x: 540, y: 240, width: 140, height: 15 },
+          { x: 710, y: 120, width: 75, height: 15 }
+        ],
+        movingPlatforms: [
+          { x: 120, y: 335, width: 70, height: 14, minX: 110, maxX: 205, speed: 3, dir: 1 },
+          { x: 420, y: 275, width: 70, height: 14, minX: 410, maxX: 495, speed: 3.2, dir: -1 },
+          { x: 560, y: 160, width: 70, height: 14, minX: 530, maxX: 650, speed: 3.5, dir: 1 }
+        ],
+        spikes: [
+          { x: 320, y: 300, width: 25, height: 15 },
+          { x: 600, y: 225, width: 25, height: 15 }
+        ],
+        enemies: [
+{ x: 265, y: 293, width: 22, height: 22, minX: 262, maxX: 375, speed: 2.8, dir: 1 },
+{ x: 545, y: 218, width: 22, height: 22, minX: 542, maxX: 655, speed: 3.2, dir: -1 }
+]
+},
+// LEVEL 9: Sky Fortress (Pre-Boss)
+{
+name: "Level 9: Sky Fortress",
+wind: 0.30,
+start: { x: 20, y: 320 },
+goal: { x: 750, y: 55, width: 25, height: 25 },
+platforms: [
+{ x: 0, y: 360, width: 85, height: 40 },
+{ x: 250, y: 325, width: 130, height: 15 },
+{ x: 575, y: 265, width: 120, height: 15 },
+{ x: 240, y: 180, width: 140, height: 15 },
+{ x: 725, y: 90, width: 65, height: 15 }
+],
+movingPlatforms: [
+{ x: 105, y: 345, width: 65, height: 12, minX: 95, maxX: 185, speed: 3.4, dir: 1 },
+{ x: 415, y: 295, width: 65, height: 12, minX: 400, maxX: 505, speed: 3.8, dir: -1 },
+{ x: 435, y: 220, width: 65, height: 12, minX: 410, maxX: 530, speed: 4, dir: 1 },
+{ x: 555, y: 125, width: 65, height: 12, minX: 530, maxX: 650, speed: 4.2, dir: -1 }
+],
+spikes: [
+{ x: 300, y: 310, width: 30, height: 15 },
+{ x: 620, y: 250, width: 30, height: 15 },
+{ x: 245, y: 165, width: 25, height: 15 },
+{ x: 350, y: 165, width: 25, height: 15 }
+],
+enemies: [
+{ x: 260, y: 303, width: 22, height: 22, minX: 255, maxX: 355, speed: 3.2, dir: 1 },
+{ x: 585, y: 243, width: 22, height: 22, minX: 580, maxX: 670, speed: 3.6, dir: -1 },
+{ x: 280, y: 158, width: 22, height: 22, minX: 275, maxX: 325, speed: 3.8, dir: 1 }
+]
+},
+// LEVEL 10: BOSS BATTLE ARENA!
+{
+name: "Level 10: THE OVERLORD BOSS",
+wind: -0.18,
+isBossLevel: true,
+start: { x: 50, y: 320 },
+goal: { x: -100, y: -100, width: 0, height: 0 }, // Goal appears when Boss is defeated!
+platforms: [
+{ x: 0, y: 370, width: 800, height: 30 },
+{ x: 90, y: 275, width: 130, height: 15 },
+{ x: 580, y: 275, width: 130, height: 15 },
+{ x: 325, y: 205, width: 150, height: 15 }
+],
+movingPlatforms: [
+{ x: 240, y: 320, width: 85, height: 12, minX: 230, maxX: 485, speed: 2.5, dir: 1 }
+],
+spikes: [
+{ x: 0, y: 355, width: 30, height: 15 },
+{ x: 770, y: 355, width: 30, height: 15 }
+],
+enemies: []
+}
+];
+// Boss Object for Level 10
+let boss = {
+active: false,
+x: 560,
+y: 306,
+width: 64,
+height: 64,
+hp: 5,
+maxHp: 5,
+speed: 3.2,
+dir: -1,
+invulnTimer: 0,
+projectiles: []
+};
+function resetBoss() {
+boss.active = true;
+boss.x = 580;
+boss.y = 306;
+boss.hp = 5;
+boss.speed = 3.2 + (loopCount - 1) * 0.5;
+boss.dir = -1;
+boss.invulnTimer = 0;
+boss.projectiles = [];
+}
+function loadLevel(index) {
+currentLevel = index;
+const lvl = levels[currentLevel];
+player.x = lvl.start.x;
+player.y = lvl.start.y;
+player.velX = 0;
+player.velY = 0;
+player.jumping = false;
+player.grounded = false;
+player.jumpCount = 0;
+if (lvl.isBossLevel) {
+resetBoss();
+} else {
+boss.active = false;
+}
+}
+function handleStart() {
+initAudio();
+startBGM();
+if (gameState === "intro") {
+gameState = "playing";
+loadLevel(0);
+}
+}
+window.addEventListener("keydown", function(e) {
+keys[e.code] = true;
+if (e.code === "KeyM") {
+isMuted = !isMuted;
+}
+if (e.code === "Enter" || e.code === "Space") {
+handleStart();
+}
+});
+window.addEventListener("keyup", function(e) {
+keys[e.code] = false;
+});
+canvas.addEventListener("click", handleStart);
+function checkCollision(a, b) {
+return (
+a.x < b.x + b.width &&
+a.x + a.width > b.x &&
+a.y < b.y + b.height &&
+a.y + a.height > b.y
+);
+}
+function killPlayer() {
+sfx.die();
+loadLevel(currentLevel);
+}
+function update() {
+const lvl = levels[currentLevel];
+// Update ambient wind particles
+if (lvl && lvl.wind !== 0) {
+for (let wp of windParticles) {
+wp.x += lvl.wind * 18;
+if (wp.x < 0) wp.x = canvas.width;
+if (wp.x > canvas.width) wp.x = 0;
+}
+}
+// Auto-repeat loop after "You Won!!!" sign displays for 4.5 seconds
+if (gameState === "win") {
+winTimer--;
+if (winTimer <= 0) {
+loopCount++;
+gameState = "playing";
+loadLevel(0);
+}
+return;
+}
+if (gameState !== "playing") return;
+// Double Jump Input
+if ((keys["ArrowUp"] || keys["KeyW"] || keys["Space"]) && !keys.jumpPressed && player.jumpCount < 2) {
+keys.jumpPressed = true;
+player.jumping = true;
+player.grounded = false;
+player.velY = -11;
+player.jumpCount++;
+sfx.jump();
+}
+if (!keys["ArrowUp"] && !keys["KeyW"] && !keys["Space"]) {
+keys.jumpPressed = false;
+}
+// Horizontal Movement + Wind Force
+if (keys["ArrowRight"] || keys["KeyD"]) {
+if (player.velX < player.speed) player.velX++;
+}
+if (keys["ArrowLeft"] || keys["KeyA"]) {
+if (player.velX > -player.speed) player.velX--;
+}
+player.velX += lvl.wind;
+player.velX *= friction;
+player.velY += gravity;
+player.grounded = false;
+// Moving Platforms
+for (let mp of lvl.movingPlatforms) {
+mp.x += mp.speed * mp.dir;
+if (mp.x <= mp.minX || mp.x + mp.width >= mp.maxX) {
+mp.dir *= -1;
+}
+if (
+player.x < mp.x + mp.width &&
+player.x + player.width > mp.x &&
+player.y + player.height <= mp.y + player.velY + 3 &&
+player.y + player.height + player.velY >= mp.y
+) {
+player.grounded = true;
+player.jumping = false;
+player.jumpCount = 0;
+player.velY = 0;
+player.y = mp.y - player.height;
+player.x += mp.speed * mp.dir;
+}
+}
+// Static Platforms
+for (let plat of lvl.platforms) {
+if (
+player.x < plat.x + plat.width &&
+player.x + player.width > plat.x &&
+player.y + player.height <= plat.y + player.velY + 3 &&
+player.y + player.height + player.velY >= plat.y
+) {
+player.grounded = true;
+player.jumping = false;
+player.jumpCount = 0;
+player.velY = 0;
+player.y = plat.y - player.height;
+}
+}
+if (player.grounded) player.velY = 0;
+player.x += player.velX;
+player.y += player.velY;
+// Screen Boundaries
+if (player.x < 0) player.x = 0;
+if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+if (player.y > canvas.height) {
+killPlayer();
+return;
+}
+// Spikes
+for (let spike of lvl.spikes) {
+const spikeHitbox = {
+x: spike.x + 4,
+y: spike.y + 4,
+width: spike.width - 8,
+height: spike.height - 4
+};
+if (checkCollision(player, spikeHitbox)) {
+killPlayer();
+return;
+}
+}
+// Patrolling Enemies (Can stomp from above or die on side contact)
+for (let i = lvl.enemies.length - 1; i >= 0; i--) {
+const enemy = lvl.enemies[i];
+enemy.x += enemy.speed * enemy.dir;
+if (enemy.x <= enemy.minX || enemy.x + enemy.width >= enemy.maxX) {
+enemy.dir *= -1;
+}
+if (checkCollision(player, enemy)) {
+// Stomp enemy if falling onto top
+if (player.velY > 0 && player.y + player.height - player.velY <= enemy.y + 8) {
+player.velY = -9;
+player.jumpCount = 1;
+sfx.bossHit();
+lvl.enemies.splice(i, 1);
+} else {
+killPlayer();
+return;
+}
+}
+}
+// Level 10 Boss Battle Logic
+if (lvl.isBossLevel && boss.active) {
+if (boss.invulnTimer > 0) boss.invulnTimer--;
+// Boss patrol & enrage speed as HP drops
+const currentBossSpeed = boss.speed + (boss.maxHp - boss.hp) * 0.75;
+boss.x += currentBossSpeed * boss.dir;
+if (boss.x <= 40 || boss.x + boss.width >= 760) {
+boss.dir *= -1;
+}
+// Boss periodically fires plasma orbs toward player
+if (Math.random() < 0.018 + (boss.maxHp - boss.hp) * 0.005) {
+const dirToPlayer = player.x < boss.x ? -1 : 1;
+boss.projectiles.push({
+x: boss.x + boss.width / 2,
+y: boss.y + 24,
+width: 12,
+height: 12,
+velX: dirToPlayer * (4.2 + (boss.maxHp - boss.hp) * 0.4)
+});
+}
+// Update Boss Projectiles
+for (let p = boss.projectiles.length - 1; p >= 0; p--) {
+const proj = boss.projectiles[p];
+proj.x += proj.velX;
+if (proj.x < -20 || proj.x > canvas.width + 20) {
+boss.projectiles.splice(p, 1);
+continue;
+}
+if (checkCollision(player, proj)) {
+killPlayer();
+return;
+}
+}
+// Check Player vs Boss Collision
+if (checkCollision(player, boss)) {
+// Stomping on Boss's head damages Boss!
+if (player.velY > 0 && player.y + player.height - player.velY <= boss.y + 18) {
+player.velY = -11.5;
+player.jumpCount = 0;
+if (boss.invulnTimer === 0) {
+boss.hp--;
+boss.invulnTimer = 35;
+sfx.bossHit();
+if (boss.hp <= 0) {
+boss.active = false;
+boss.projectiles = [];
+gameState = "win";
+winTimer = 270; // ~4.5 seconds before auto-repeating!
+sfx.win();
+return;
+}
+}
+} else if (boss.invulnTimer === 0) {
+killPlayer();
+return;
+}
+}
+}
+// Check Level Goal (Levels 1-9)
+if (!lvl.isBossLevel && checkCollision(player, lvl.goal)) {
+sfx.levelUp();
+loadLevel(currentLevel + 1);
+}
+}
+function drawSpikes(spike) {
+ctx.fillStyle = "#ff2e63";
+const spikeCount = Math.floor(spike.width / 10);
+const step = spike.width / spikeCount;
+for (let i = 0; i < spikeCount; i++) {
+ctx.beginPath();
+ctx.moveTo(spike.x + i * step, spike.y + spike.height);
+ctx.lineTo(spike.x + i * step + step / 2, spike.y);
+ctx.lineTo(spike.x + (i + 1) * step, spike.y + spike.height);
+ctx.closePath();
+ctx.fill();
+}
+}
+function drawWind(windForce) {
+if (windForce === 0) return;
+ctx.strokeStyle = "rgba(180, 240, 255, 0.35)";
+ctx.lineWidth = 2;
+for (let wp of windParticles) {
+ctx.beginPath();
+ctx.moveTo(wp.x, wp.y);
+ctx.lineTo(wp.x + wp.len * (windForce > 0 ? 1 : -1), wp.y);
+ctx.stroke();
+}
+}
+function drawIntro() {
+ctx.fillStyle = "rgba(15, 22, 42, 0.92)";
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillStyle = "#e94560";
+ctx.font = "bold 44px sans-serif";
+ctx.textAlign = "center";
+ctx.fillText("NEON JUMPER: 10 LEVELS", canvas.width / 2, 110);
+ctx.fillStyle = "#ffffff";
+ctx.font = "17px sans-serif";
+ctx.fillText("Brave wind storms, spikes, moving platforms & defeat the Level 10 Boss!", canvas.width / 2, 160);
+ctx.fillStyle = "#a2a8d3";
+ctx.font = "15px sans-serif";
+ctx.fillText("Arrow Keys / WASD: Move & Double-Jump  |  Stomp Boss Head 5x  |  M: Mute", canvas.width / 2, 205);
+if (Math.floor(Date.now() / 500) % 2 === 0) {
+ctx.fillStyle = "#ffd700";
+ctx.font = "bold 22px sans-serif";
+ctx.fillText("Click or Press SPACE / ENTER to Start", canvas.width / 2, 285);
+}
+}
+function drawGoldWinSign() {
+ctx.fillStyle = "rgba(10, 14, 28, 0.82)";
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+// Wooden/Metal Sign Posts
+ctx.fillStyle = "#8d6e63";
+ctx.fillRect(canvas.width / 2 - 140, 255, 16, 115);
+ctx.fillRect(canvas.width / 2 + 124, 255, 16, 115);
+// Solid Gold Signboard
+const signX = canvas.width / 2 - 220;
+const signY = 85;
+const signW = 440;
+const signH = 180;
+const goldGrad = ctx.createLinearGradient(signX, signY, signX + signW, signY + signH);
+goldGrad.addColorStop(0, "#ffd700");
+goldGrad.addColorStop(0.5, "#fff3b0");
+goldGrad.addColorStop(1, "#daa520");
+ctx.fillStyle = goldGrad;
+ctx.fillRect(signX, signY, signW, signH);
+// Ornate Gold Border
+ctx.strokeStyle = "#b8860b";
+ctx.lineWidth = 6;
+ctx.strokeRect(signX, signY, signW, signH);
+ctx.strokeStyle = "#ffffff";
+ctx.lineWidth = 2;
+ctx.strokeRect(signX + 8, signY + 8, signW - 16, signH - 16);
+// "You Won!!!" Text on Gold Sign
+ctx.fillStyle = "#3b2300";
+ctx.font = "bold 56px sans-serif";
+ctx.textAlign = "center";
+ctx.fillText("You Won!!!", canvas.width / 2, signY + 95);
+ctx.font = "bold 17px sans-serif";
+ctx.fillText("Loop " + loopCount + " Complete! Restarting in " + Math.ceil(winTimer / 60) + "...", canvas.width / 2, signY + 145);
+}
+function draw() {
+ctx.clearRect(0, 0, canvas.width, canvas.height);
+const lvl = levels[currentLevel];
+// Draw Wind Streaks
+drawWind(lvl.wind);
+// Draw Static Platforms
+ctx.fillStyle = "#533483";
+for (let plat of lvl.platforms) {
+ctx.fillRect(plat.x, plat.y, plat.width, plat.height);
+}
+// Draw Moving Platforms
+ctx.fillStyle = "#00f5d4";
+for (let mp of lvl.movingPlatforms) {
+ctx.fillRect(mp.x, mp.y, mp.width, mp.height);
+}
+// Draw Spikes
+for (let spike of lvl.spikes) {
+drawSpikes(spike);
+}
+// Draw Enemies
+for (let enemy of lvl.enemies) {
+ctx.fillStyle = "#ff9f1c";
+ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+ctx.fillStyle = "#1a1a2e";
+ctx.fillRect(enemy.x + 4, enemy.y + 6, 4, 4);
+ctx.fillRect(enemy.x + enemy.width - 8, enemy.y + 6, 4, 4);
+}
+// Draw Level 10 Boss & HP Bar
+if (lvl.isBossLevel && boss.active) {
+if (boss.invulnTimer % 4 < 2) {
+ctx.fillStyle = "#9b5de5";
+ctx.fillRect(boss.x, boss.y, boss.width, boss.height);
+ctx.strokeStyle = "#f15bb5";
+ctx.lineWidth = 3;
+ctx.strokeRect(boss.x, boss.y, boss.width, boss.height);
+// Boss Crown & Angry Eyes
+ctx.fillStyle = "#ffd700";
+ctx.fillRect(boss.x + 12, boss.y - 10, 40, 10);
+ctx.fillStyle = "#ff0055";
+ctx.fillRect(boss.x + 12, boss.y + 18, 12, 10);
+ctx.fillRect(boss.x + 40, boss.y + 18, 12, 10);
+}
+// Boss Projectiles
+ctx.fillStyle = "#ffbe0b";
+for (let proj of boss.projectiles) {
+ctx.beginPath();
+ctx.arc(proj.x + 6, proj.y + 6, 6, 0, Math.PI * 2);
+ctx.fill();
+}
+// Boss Health Bar at Top Center
+ctx.fillStyle = "#222";
+ctx.fillRect(300, 14, 200, 16);
+ctx.fillStyle = "#ff0055";
+ctx.fillRect(300, 14, (boss.hp / boss.maxHp) * 200, 16);
+ctx.strokeStyle = "#ffffff";
+ctx.lineWidth = 2;
+ctx.strokeRect(300, 14, 200, 16);
+}
+// Draw Goal (Levels 1-9)
+if (!lvl.isBossLevel) {
+ctx.fillStyle = "#ffd700";
+ctx.fillRect(lvl.goal.x, lvl.goal.y, lvl.goal.width, lvl.goal.height);
+}
+// Draw Player
+ctx.fillStyle = "#e94560";
+ctx.fillRect(player.x, player.y, player.width, player.height);
+// HUD Text
+if (gameState === "playing") {
+ctx.fillStyle = "#ffffff";
+ctx.font = "bold 15px sans-serif";
+ctx.textAlign = "left";
+let windLabel = "";
+if (lvl.wind < 0) windLabel = " | WIND: <<<";
+if (lvl.wind > 0) windLabel = " | WIND: >>>";
+ctx.fillText(lvl.name + " (" + (currentLevel + 1) + "/10)" + windLabel, 14, 26);
+ctx.textAlign = "right";
+ctx.fillStyle = "#a2a8d3";
+ctx.fillText("Loop #" + loopCount + " | [M] Sound: " + (isMuted ? "OFF" : "ON"), 785, 26);
+}
+if (gameState === "intro") drawIntro();
+if (gameState === "win") drawGoldWinSign();
+}
+function gameLoop() {
+update();
+draw();
+requestAnimationFrame(gameLoop);
+}
+loadLevel(0);
+gameLoop();
+    ### What's Inside This Build
+* **10 Scaling Levels:** Starts easy on Level 1, introduces **spikes** (Level 2), **moving platforms** (Level 3), **stompable enemies** (Level 4), **wind storms** that blow left or right with streak particles (Levels 5–9), and culminates in **Level 10: THE OVERLORD BOSS**.
+* **Boss Battle (Level 10):** Avoid the boss's plasma projectiles and jump onto the top of the boss's head **5 times** (each hit makes it faster!).
+* **Built-In Sound Effects & Music:** Generates jump, stomp, level-up, defeat, victory fanfare, and a looping bassline directly in the browser (press **M** anytime to mute/unmute).
+* **Gold "You Won!!!" Sign & Auto-Repeat:** Defeating the boss raises a metallic gold sign reading **"You Won!!!"**, then automatically restarts at Level 1 on **Loop #2** (with an even faster boss!).
+
+<FollowUp>
+If you want to customize it further, I can add:
+* **Checkpoints** or a **level select menu** so you can jump straight to any level (1–10) to test it
+* **Power-ups** like shields or speed boots
+* **Different boss attack patterns** (like ground slams or laser beams)
+</FollowUp>
