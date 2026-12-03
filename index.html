@@ -81,7 +81,7 @@
       },
       bossHit: function() { playTone(150, "square", 0.2, 0.15, 70); },
       win: function() {
-        const notes =;
+        const notes = new Array(523, 659, 784, 1046);
         notes.forEach(function(n, idx) {
           setTimeout(function() { playTone(n, "triangle", 0.28, 0.12); }, idx * 140);
         });
@@ -90,7 +90,7 @@
 
     function startBGM() {
       if (bgmInterval) return;
-      const bassline = [110, 110, 130.8, 146.8, 110, 110, 164.8, 146.8];
+      const bassline = new Array(110, 110, 130.8, 146.8, 110, 110, 164.8, 146.8);
       let step = 0;
       bgmInterval = setInterval(function() {
         if (gameState === "playing" && !isMuted && audioCtx) {
@@ -339,7 +339,7 @@ name: "Level 10: THE OVERLORD BOSS",
 wind: -0.18,
 isBossLevel: true,
 start: { x: 50, y: 320 },
-goal: { x: -100, y: -100, width: 0, height: 0 }, // Goal appears when Boss is defeated!
+goal: { x: -100, y: -100, width: 0, height: 0 },
 platforms: [
 { x: 0, y: 370, width: 800, height: 30 },
 { x: 90, y: 275, width: 130, height: 15 },
@@ -431,7 +431,6 @@ loadLevel(currentLevel);
 }
 function update() {
 const lvl = levels[currentLevel];
-// Update ambient wind particles
 if (lvl && lvl.wind !== 0) {
 for (let wp of windParticles) {
 wp.x += lvl.wind * 18;
@@ -439,7 +438,6 @@ if (wp.x < 0) wp.x = canvas.width;
 if (wp.x > canvas.width) wp.x = 0;
 }
 }
-// Auto-repeat loop after "You Won!!!" sign displays for 4.5 seconds
 if (gameState === "win") {
 winTimer--;
 if (winTimer <= 0) {
@@ -531,7 +529,7 @@ killPlayer();
 return;
 }
 }
-// Patrolling Enemies (Can stomp from above or die on side contact)
+// Patrolling Enemies
 for (let i = lvl.enemies.length - 1; i >= 0; i--) {
 const enemy = lvl.enemies[i];
 enemy.x += enemy.speed * enemy.dir;
@@ -539,7 +537,6 @@ if (enemy.x <= enemy.minX || enemy.x + enemy.width >= enemy.maxX) {
 enemy.dir *= -1;
 }
 if (checkCollision(player, enemy)) {
-// Stomp enemy if falling onto top
 if (player.velY > 0 && player.y + player.height - player.velY <= enemy.y + 8) {
 player.velY = -9;
 player.jumpCount = 1;
@@ -554,13 +551,11 @@ return;
 // Level 10 Boss Battle Logic
 if (lvl.isBossLevel && boss.active) {
 if (boss.invulnTimer > 0) boss.invulnTimer--;
-// Boss patrol & enrage speed as HP drops
 const currentBossSpeed = boss.speed + (boss.maxHp - boss.hp) * 0.75;
 boss.x += currentBossSpeed * boss.dir;
 if (boss.x <= 40 || boss.x + boss.width >= 760) {
 boss.dir *= -1;
 }
-// Boss periodically fires plasma orbs toward player
 if (Math.random() < 0.018 + (boss.maxHp - boss.hp) * 0.005) {
 const dirToPlayer = player.x < boss.x ? -1 : 1;
 boss.projectiles.push({
@@ -571,7 +566,6 @@ height: 12,
 velX: dirToPlayer * (4.2 + (boss.maxHp - boss.hp) * 0.4)
 });
 }
-// Update Boss Projectiles
 for (let p = boss.projectiles.length - 1; p >= 0; p--) {
 const proj = boss.projectiles[p];
 proj.x += proj.velX;
@@ -584,9 +578,7 @@ killPlayer();
 return;
 }
 }
-// Check Player vs Boss Collision
 if (checkCollision(player, boss)) {
-// Stomping on Boss's head damages Boss!
 if (player.velY > 0 && player.y + player.height - player.velY <= boss.y + 18) {
 player.velY = -11.5;
 player.jumpCount = 0;
@@ -598,7 +590,7 @@ if (boss.hp <= 0) {
 boss.active = false;
 boss.projectiles = [];
 gameState = "win";
-winTimer = 270; // ~4.5 seconds before auto-repeating!
+winTimer = 270;
 sfx.win();
 return;
 }
@@ -661,11 +653,9 @@ ctx.fillText("Click or Press SPACE / ENTER to Start", canvas.width / 2, 285);
 function drawGoldWinSign() {
 ctx.fillStyle = "rgba(10, 14, 28, 0.82)";
 ctx.fillRect(0, 0, canvas.width, canvas.height);
-// Wooden/Metal Sign Posts
 ctx.fillStyle = "#8d6e63";
 ctx.fillRect(canvas.width / 2 - 140, 255, 16, 115);
 ctx.fillRect(canvas.width / 2 + 124, 255, 16, 115);
-// Solid Gold Signboard
 const signX = canvas.width / 2 - 220;
 const signY = 85;
 const signW = 440;
@@ -676,14 +666,12 @@ goldGrad.addColorStop(0.5, "#fff3b0");
 goldGrad.addColorStop(1, "#daa520");
 ctx.fillStyle = goldGrad;
 ctx.fillRect(signX, signY, signW, signH);
-// Ornate Gold Border
 ctx.strokeStyle = "#b8860b";
 ctx.lineWidth = 6;
 ctx.strokeRect(signX, signY, signW, signH);
 ctx.strokeStyle = "#ffffff";
 ctx.lineWidth = 2;
 ctx.strokeRect(signX + 8, signY + 8, signW - 16, signH - 16);
-// "You Won!!!" Text on Gold Sign
 ctx.fillStyle = "#3b2300";
 ctx.font = "bold 56px sans-serif";
 ctx.textAlign = "center";
@@ -694,23 +682,18 @@ ctx.fillText("Loop " + loopCount + " Complete! Restarting in " + Math.ceil(winTi
 function draw() {
 ctx.clearRect(0, 0, canvas.width, canvas.height);
 const lvl = levels[currentLevel];
-// Draw Wind Streaks
 drawWind(lvl.wind);
-// Draw Static Platforms
 ctx.fillStyle = "#533483";
 for (let plat of lvl.platforms) {
 ctx.fillRect(plat.x, plat.y, plat.width, plat.height);
 }
-// Draw Moving Platforms
 ctx.fillStyle = "#00f5d4";
 for (let mp of lvl.movingPlatforms) {
 ctx.fillRect(mp.x, mp.y, mp.width, mp.height);
 }
-// Draw Spikes
 for (let spike of lvl.spikes) {
 drawSpikes(spike);
 }
-// Draw Enemies
 for (let enemy of lvl.enemies) {
 ctx.fillStyle = "#ff9f1c";
 ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
@@ -718,7 +701,6 @@ ctx.fillStyle = "#1a1a2e";
 ctx.fillRect(enemy.x + 4, enemy.y + 6, 4, 4);
 ctx.fillRect(enemy.x + enemy.width - 8, enemy.y + 6, 4, 4);
 }
-// Draw Level 10 Boss & HP Bar
 if (lvl.isBossLevel && boss.active) {
 if (boss.invulnTimer % 4 < 2) {
 ctx.fillStyle = "#9b5de5";
@@ -726,21 +708,18 @@ ctx.fillRect(boss.x, boss.y, boss.width, boss.height);
 ctx.strokeStyle = "#f15bb5";
 ctx.lineWidth = 3;
 ctx.strokeRect(boss.x, boss.y, boss.width, boss.height);
-// Boss Crown & Angry Eyes
 ctx.fillStyle = "#ffd700";
 ctx.fillRect(boss.x + 12, boss.y - 10, 40, 10);
 ctx.fillStyle = "#ff0055";
 ctx.fillRect(boss.x + 12, boss.y + 18, 12, 10);
 ctx.fillRect(boss.x + 40, boss.y + 18, 12, 10);
 }
-// Boss Projectiles
 ctx.fillStyle = "#ffbe0b";
 for (let proj of boss.projectiles) {
 ctx.beginPath();
 ctx.arc(proj.x + 6, proj.y + 6, 6, 0, Math.PI * 2);
 ctx.fill();
 }
-// Boss Health Bar at Top Center
 ctx.fillStyle = "#222";
 ctx.fillRect(300, 14, 200, 16);
 ctx.fillStyle = "#ff0055";
@@ -749,15 +728,12 @@ ctx.strokeStyle = "#ffffff";
 ctx.lineWidth = 2;
 ctx.strokeRect(300, 14, 200, 16);
 }
-// Draw Goal (Levels 1-9)
 if (!lvl.isBossLevel) {
 ctx.fillStyle = "#ffd700";
 ctx.fillRect(lvl.goal.x, lvl.goal.y, lvl.goal.width, lvl.goal.height);
 }
-// Draw Player
 ctx.fillStyle = "#e94560";
 ctx.fillRect(player.x, player.y, player.width, player.height);
-// HUD Text
 if (gameState === "playing") {
 ctx.fillStyle = "#ffffff";
 ctx.font = "bold 15px sans-serif";
@@ -780,15 +756,6 @@ requestAnimationFrame(gameLoop);
 }
 loadLevel(0);
 gameLoop();
-    ### What's Inside This Build
-* **10 Scaling Levels:** Starts easy on Level 1, introduces **spikes** (Level 2), **moving platforms** (Level 3), **stompable enemies** (Level 4), **wind storms** that blow left or right with streak particles (Levels 5–9), and culminates in **Level 10: THE OVERLORD BOSS**.
-* **Boss Battle (Level 10):** Avoid the boss's plasma projectiles and jump onto the top of the boss's head **5 times** (each hit makes it faster!).
-* **Built-In Sound Effects & Music:** Generates jump, stomp, level-up, defeat, victory fanfare, and a looping bassline directly in the browser (press **M** anytime to mute/unmute).
-* **Gold "You Won!!!" Sign & Auto-Repeat:** Defeating the boss raises a metallic gold sign reading **"You Won!!!"**, then automatically restarts at Level 1 on **Loop #2** (with an even faster boss!).
-
-<FollowUp>
-If you want to customize it further, I can add:
-* **Checkpoints** or a **level select menu** so you can jump straight to any level (1–10) to test it
-* **Power-ups** like shields or speed boots
-* **Different boss attack patterns** (like ground slams or laser beams)
-</FollowUp>
+    </script>
+  </body>
+  </html>
